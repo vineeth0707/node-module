@@ -1,57 +1,70 @@
 const express = require('express');
+const session = require('express-session');
 const cookieParser = require('cookie-parser');
+
 const app = express();
+const PORT = 3000;
 
 app.use(express.json());
 app.use(cookieParser());
+app.use(session({
+    secret: 'secret-key',
+    resave: false,
+    saveUninitialized: true
+}));
 
-const courses = [
-  { id: 'c1', name: 'Math 101' },
-  { id: 'c2', name: 'Physics 101' },
-  { id: 'c3', name: 'History 101' }
-];
+let students = [];
+let availableCourses = ["Math", "Science", "History", "Computer Science"];
 
-const enrolledByUser = {};
-
-function authMiddleware(req, res, next) {
-  const userId = req.headers['x-user-id'];
-  if (!userId) {
-    return res.status(401).json({ error: 'Not logged in' });
-  }
-  req.userId = userId;
-  if (!enrolledByUser[userId]) enrolledByUser[userId] = [];
-  next();
-}
-
-app.get('/courses', authMiddleware, (req, res) => {
-  res.json(courses);
+app.post('/register', (req, res) => {
+    const { rollNo, name, password } = req.body;
+    if (students.find(s => s.rollNo === rollNo)) {
+        return res.send('❌ Roll number already exists');
+    }
+    students.push({ rollNo, name, password, enrolledCourses: [] });
+    res.send('✅ Student registered');
 });
 
-app.post('/courses', authMiddleware, (req, res) => {
-  const userId = req.userId;
-  const { courseId } = req.body;
-
-  if (!courseId) {
-    return res.status(400).json({ error: 'courseId is required' });
-  }
-
-  const course = courses.find(c => c.id === courseId);
-  if (!course) {
-    return res.status(404).json({ error: 'Course not found' });
-  }
-
-  if (enrolledByUser[userId].includes(courseId)) {
-    return res.status(400).json({ error: 'Already enrolled in this course' });
-  }
-
-  enrolledByUser[userId].push(courseId);
-
-  res.cookie('lastEnrolledCourse', courseId, { maxAge: 2 * 60 * 1000, httpOnly: true });
-
-  res.json({ message: `Enrolled in ${course.name} successfully!` });
+app.post('/login', (req, res) => {
+    const { rollNo, password } = req.body;
+    const student = students.find(s => s.rollNo === rollNo && s.password === password);
+    if (!student) return res.send('❌ Invalid credentials');
+    req.session.student = student;
+    res.cookie('studentPortalAccess', rollNo, { maxAge: 3 * 60 * 1000 });
+    res.send('✅ Login successful');
 });
 
-const PORT = 3000;
-app.listen(PORT, () => {
-  console.log(`Server listening on http://localhost:${PORT}`);
+app.get('/courses', (req, res) => {
+    if (!req.session.student) {
+        return res.send('🚫 Please login to view courses.');
+    }
+    res.send({ availableCourses });
 });
+
+app.post('/courses', (req, res) => {
+    if (!req.session.student) {
+        return res.send('🚫 Please login to enroll in a course.');
+    }
+    const { course } = req.body;
+    const student = req.session.student;
+    if (!availableCourses.includes(course)) {
+        return res.send('❌ Invalid course selected.');
+    }
+    if (student.enrolledCourses.includes(course)) {
+        return res.send('⚠ You are already enrolled in this course.');
+    }
+    student.enrolledCourses.push(course);
+    students = students.map(s => s.rollNo === student.rollNo ? student : s);
+    res.cookie('lastEnrolledCourse', course, { maxAge: 2 * 60 * 1000 });
+    res.send(`✅ Enrolled in ${course} successfully!`);
+});
+
+app.post('/logout', (req, res) => {
+    req.session.destroy(() => {
+        res.clearCookie('studentPortalAccess');
+        res.clearCookie('lastEnrolledCourse');
+        res.send('👋 Logged out successfully');
+    });
+});
+
+app.listen(PORT, () => console.log(`🚀 Server running on http://localhost:${PORT}`));

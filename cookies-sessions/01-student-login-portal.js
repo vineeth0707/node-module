@@ -1,71 +1,60 @@
+// Install dependencies first:
+// npm install express express-session cookie-parser body-parser
+
 const express = require('express');
 const session = require('express-session');
 const cookieParser = require('cookie-parser');
+const bodyParser = require('body-parser');
 
 const app = express();
 const PORT = 3000;
+let students = [];
 
-const students = {}; 
-
-app.use(express.json());
-app.use(express.urlencoded({ extended: false }));
+app.use(bodyParser.json());
 app.use(cookieParser());
-app.use(
-  session({
-    secret: 'student-secret-key',
+app.use(session({
+    secret: 'secret-key',
     resave: false,
-    saveUninitialized: true,
-    cookie: { secure: false },
-  })
-);
+    saveUninitialized: true
+}));
 
 app.post('/register', (req, res) => {
-  const { rollNo, name, password } = req.body;
-
-  if (!rollNo || !name || !password) {
-    return res.status(400).json({ message: 'All fields are required.' });
-  }
-
-  if (students[rollNo]) {
-    return res.status(409).json({ message: 'Student already exists.' });
-  }
-
-  students[rollNo] = { name, password };
-  res.status(201).json({ message: 'Student registered successfully.' });
+    const { rollNo, name, password } = req.body;
+    if (students.find(s => s.rollNo === rollNo)) {
+        return res.status(400).send({ message: 'Roll number already exists' });
+    }
+    students.push({ rollNo, name, password });
+    res.send({ message: 'Student registered successfully' });
 });
 
 app.post('/login', (req, res) => {
-  const { rollNo, password } = req.body;
-  const student = students[rollNo];
-
-  if (!student || student.password !== password) {
-    return res.status(401).json({ message: 'Invalid roll number or password.' });
-  }
-
-  req.session.student = { rollNo, name: student.name };
-
-  res.cookie('studentPortalAccess', rollNo, {
-    maxAge: 3 * 60 * 1000, 
-    httpOnly: true,
-  });
-
-  res.json({ message: 'Login successful.' });
+    const { rollNo, password } = req.body;
+    const student = students.find(s => s.rollNo === rollNo && s.password === password);
+    if (!student) {
+        return res.status(401).send({ message: 'Invalid credentials' });
+    }
+    req.session.student = { rollNo: student.rollNo, name: student.name };
+    res.cookie('studentPortalAccess', student.rollNo, { maxAge: 3 * 60 * 1000 });
+    res.send({ message: 'Login successful' });
 });
 
-function isAuthenticated(req, res, next) {
-  if (req.session.student) {
-    return next();
-  }
-  return res.status(401).json({ message: 'Unauthorized. Please login.' });
-}
+app.get('/dashboard', (req, res) => {
+    if (!req.session.student) {
+        return res.status(403).send({ message: 'Please login first' });
+    }
+    res.send({
+        message: `Welcome ${req.session.student.name}`,
+        rollNo: req.session.student.rollNo
+    });
+});
 
-app.get('/dashboard', isAuthenticated, (req, res) => {
-  res.json({
-    message: `Welcome ${req.session.student.name}`,
-    rollNo: req.session.student.rollNo,
-  });
+app.post('/logout', (req, res) => {
+    req.session.destroy(() => {
+        res.clearCookie('studentPortalAccess');
+        res.send({ message: 'Logged out successfully' });
+    });
 });
 
 app.listen(PORT, () => {
-  console.log(`Server running at http://localhost:${PORT}`);
+    console.log(`Server running at http://localhost:${PORT}`);
 });
